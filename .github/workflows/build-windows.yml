@@ -93,13 +93,9 @@ jobs:
             cpack -G ZIP --config ./build/CPackConfig.cmake
           } 2>&1 | tee -a build.log
           mkdir -p artifacts
-          # cpack writes Apollo.exe / Apollo.zip into the build folder (or the current folder)
-          exe=$(ls build/Apollo*.exe ./Apollo*.exe 2>/dev/null | head -1)
-          zip=$(ls build/Apollo*.zip ./Apollo*.zip 2>/dev/null | head -1)
-          echo "installer: $exe  zip: $zip" | tee -a build.log
-          [ -n "$exe" ] && [ -n "$zip" ] || { ls -la build | tee -a build.log; exit 1; }
-          mv "$exe" artifacts/Apollo-softstart-${BUILD_VERSION}-installer.exe
-          mv "$zip" artifacts/Apollo-softstart-${BUILD_VERSION}-portable.zip
+          # cpack writes its packages to build/cpack_artifacts
+          mv build/cpack_artifacts/Apollo.exe artifacts/Apollo-softstart-${BUILD_VERSION}-installer.exe
+          mv build/cpack_artifacts/Apollo.zip artifacts/Apollo-softstart-${BUILD_VERSION}-portable.zip
           ls -la artifacts
 
       - name: Upload build artifacts
