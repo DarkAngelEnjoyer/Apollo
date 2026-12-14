@@ -87,12 +87,19 @@ jobs:
       - name: Package installer and portable zip
         shell: msys2 {0}
         run: |
-          cpack -G NSIS --config ./build/CPackConfig.cmake
-          cpack -G ZIP --config ./build/CPackConfig.cmake
+          set -o pipefail
+          {
+            cpack -G NSIS --config ./build/CPackConfig.cmake
+            cpack -G ZIP --config ./build/CPackConfig.cmake
+          } 2>&1 | tee -a build.log
           mkdir -p artifacts
-          # cpack writes Apollo.exe / Apollo.zip into the current folder
-          mv "$(find . -maxdepth 3 -name 'Apollo*.exe' ! -path './build/*' | head -1)" artifacts/Apollo-softstart-${BUILD_VERSION}-installer.exe
-          mv "$(find . -maxdepth 3 -name 'Apollo*.zip' ! -path './build/*' | head -1)" artifacts/Apollo-softstart-${BUILD_VERSION}-portable.zip
+          # cpack writes Apollo.exe / Apollo.zip into the build folder (or the current folder)
+          exe=$(ls build/Apollo*.exe ./Apollo*.exe 2>/dev/null | head -1)
+          zip=$(ls build/Apollo*.zip ./Apollo*.zip 2>/dev/null | head -1)
+          echo "installer: $exe  zip: $zip" | tee -a build.log
+          [ -n "$exe" ] && [ -n "$zip" ] || { ls -la build | tee -a build.log; exit 1; }
+          mv "$exe" artifacts/Apollo-softstart-${BUILD_VERSION}-installer.exe
+          mv "$zip" artifacts/Apollo-softstart-${BUILD_VERSION}-portable.zip
           ls -la artifacts
 
       - name: Upload build artifacts
