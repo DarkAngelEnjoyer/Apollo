@@ -245,14 +245,21 @@ namespace nvenc {
                                                                                             NV_ENC_MULTI_PASS_DISABLED;
 
     enc_config.rcParams.enableAQ = config.adaptive_quantization;
-    enc_config.rcParams.averageBitRate = client_config.bitrate * 1000;
 
-    if (get_encoder_cap(NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE)) {
-      enc_config.rcParams.vbvBufferSize = client_config.bitrate * 1000 / client_config.framerate;
-      if (config.vbv_percentage_increase > 0) {
-        enc_config.rcParams.vbvBufferSize += enc_config.rcParams.vbvBufferSize * config.vbv_percentage_increase / 100;
-      }
-    }
+    // Soft start: open the stream at a low bitrate, encode_frame() raises it to the client's bitrate over time
+    soft_start = {};
+    soft_start.framerate = client_config.framerate > 0 ? client_config.framerate : 60;
+    soft_start.custom_vbv = get_encoder_cap(NV_ENC_CAPS_SUPPORT_CUSTOM_VBV_BUF_SIZE);
+    soft_start.vbv_percentage_increase = config.vbv_percentage_increase;
+    soft_start.target_kbps = client_config.bitrate;
+    soft_start.start_kbps = config.soft_start_kbps > 0 ? (uint32_t) config.soft_start_kbps : 0;
+    soft_start.enabled = config.soft_start && soft_start.start_kbps > 0 && soft_start.start_kbps < soft_start.target_kbps;
+    soft_start.heal = config.soft_start_heal;
+    soft_start.hold = std::chrono::milliseconds(std::max(config.soft_start_hold_ms, 0));
+    soft_start.ramp = std::chrono::milliseconds(std::max(config.soft_start_ramp_ms, 0));
+    soft_start.current_kbps = soft_start.enabled ? soft_start.start_kbps : soft_start.target_kbps;
+
+    set_rate_params(enc_config.rcParams, soft_start.current_kbps);
 
     auto set_h264_hevc_common_format_config = [&](auto &format_config) {
       format_config.repeatSPSPPS = 1;
@@ -386,6 +393,11 @@ namespace nvenc {
       return false;
     }
 
+    // Keep copies for nvEncReconfigureEncoder(), the locals above go out of scope
+    live_enc_config = enc_config;
+    live_init_params = init_params;
+    live_init_params.encodeConfig = &live_enc_config;
+
     if (async_event_handle) {
       NV_ENC_EVENT_PARAMS event_params = {min_struct_version(NV_ENC_EVENT_PARAMS_VER)};
       event_params.completionEvent = async_event_handle;
@@ -447,6 +459,9 @@ namespace nvenc {
       if (config.insert_filler_data) {
         extra += " filler-data";
       }
+      if (soft_start.enabled) {
+        extra += std::format(" soft-start={}->{}kbps", soft_start.start_kbps, soft_start.target_kbps);
+      }
 
       BOOST_LOG(info) << "NvEnc: created encoder " << video_format_string << quality_preset_string_from_guid(init_params.presetGUID) << extra;
     }
@@ -485,6 +500,9 @@ namespace nvenc {
 
     encoder_state = {};
     encoder_params = {};
+    soft_start = {};
+    live_init_params = {};
+    live_enc_config = {};
   }
 
   nvenc_encoded_frame nvenc_base::encode_frame(uint64_t frame_index, bool force_idr) {
@@ -494,6 +512,8 @@ namespace nvenc {
 
     assert(registered_input_buffer);
     assert(output_bitstream);
+
+    update_soft_start(force_idr);
 
     if (!synchronize_input_buffer()) {
       BOOST_LOG(error) << "NvEnc: failed to synchronize input buffer";
@@ -583,6 +603,7 @@ namespace nvenc {
     }
 
     encoder_state.rfi_needs_confirmation = true;
+    note_soft_start_loss();
 
     if (last_frame < first_frame) {
       BOOST_LOG(error) << "NvEnc: invaid rfi request " << first_frame << "-" << last_frame << ", generating IDR";
@@ -607,6 +628,129 @@ namespace nvenc {
     }
 
     return true;
+  }
+
+  void nvenc_base::set_rate_params(NV_ENC_RC_PARAMS &rc_params, uint32_t kbps) const {
+    rc_params.averageBitRate = kbps * 1000;
+
+    if (soft_start.custom_vbv) {
+      // Single-frame VBV/HRD, optionally relaxed by the user's percentage
+      rc_params.vbvBufferSize = kbps * 1000 / soft_start.framerate;
+      if (soft_start.vbv_percentage_increase > 0) {
+        rc_params.vbvBufferSize += rc_params.vbvBufferSize * soft_start.vbv_percentage_increase / 100;
+      }
+    }
+  }
+
+  bool nvenc_base::apply_bitrate(uint32_t kbps) {
+    if (!encoder || !live_init_params.encodeConfig) {
+      return false;
+    }
+
+    NV_ENC_CONFIG new_config = live_enc_config;
+    set_rate_params(new_config.rcParams, kbps);
+
+    NV_ENC_RECONFIGURE_PARAMS reconfigure_params = {min_struct_version(NV_ENC_RECONFIGURE_PARAMS_VER)};
+    reconfigure_params.reInitEncodeParams = live_init_params;
+    reconfigure_params.reInitEncodeParams.encodeConfig = &new_config;
+    reconfigure_params.resetEncoder = 0;
+    reconfigure_params.forceIDR = 0;
+
+    if (nvenc_failed(nvenc->nvEncReconfigureEncoder(encoder, &reconfigure_params))) {
+      BOOST_LOG(error) << "NvEnc: soft start couldn't change bitrate to " << kbps << " kbps: " << last_nvenc_error_string;
+      return false;
+    }
+
+    live_enc_config = new_config;
+    live_init_params.encodeConfig = &live_enc_config;
+    soft_start.current_kbps = kbps;
+    return true;
+  }
+
+  void nvenc_base::note_soft_start_loss() {
+    if (!soft_start.enabled || !soft_start.heal) {
+      return;
+    }
+
+    // Three or more invalidation requests within two seconds counts as the client struggling
+    auto now = std::chrono::steady_clock::now();
+    if (soft_start.loss_count == 0 || now - soft_start.loss_window_start > std::chrono::seconds(2)) {
+      soft_start.loss_window_start = now;
+      soft_start.loss_count = 0;
+    }
+    if (++soft_start.loss_count >= 3) {
+      soft_start.heal_pending = true;
+      soft_start.loss_count = 0;
+    }
+  }
+
+  void nvenc_base::update_soft_start(bool force_idr) {
+    if (!soft_start.enabled) {
+      return;
+    }
+
+    auto now = std::chrono::steady_clock::now();
+
+    if (!soft_start.started) {
+      // First frame goes out at the opening bitrate set in create_encoder()
+      soft_start.started = true;
+      soft_start.ramp_origin = now;
+      soft_start.last_step = now;
+      BOOST_LOG(info) << "NvEnc: soft start at " << soft_start.start_kbps << " kbps, raising to " << soft_start.target_kbps << " kbps";
+      return;
+    }
+
+    // Heal: the client asked for a keyframe or keeps losing frames, so drop back before encoding the next frame
+    if (soft_start.heal && (force_idr || soft_start.heal_pending)) {
+      soft_start.heal_pending = false;
+      if (soft_start.current_kbps > soft_start.start_kbps) {
+        BOOST_LOG(warning) << "NvEnc: soft start dropping to " << soft_start.start_kbps << " kbps from " << soft_start.current_kbps
+                           << " kbps (" << (force_idr ? "keyframe requested" : "repeated frame loss") << ")";
+        if (!apply_bitrate(soft_start.start_kbps)) {
+          soft_start.enabled = false;
+          return;
+        }
+        soft_start.ramp_origin = now;
+        soft_start.last_step = now;
+        soft_start.at_target_logged = false;
+        return;
+      }
+    }
+
+    if (soft_start.current_kbps == soft_start.target_kbps) {
+      return;
+    }
+
+    // Work out where on the ramp we should be
+    auto elapsed = now - soft_start.ramp_origin;
+    uint32_t desired_kbps;
+    if (elapsed < soft_start.hold) {
+      desired_kbps = soft_start.start_kbps;
+    } else if (soft_start.ramp.count() == 0 || elapsed >= soft_start.hold + soft_start.ramp) {
+      desired_kbps = soft_start.target_kbps;
+    } else {
+      auto progress = std::chrono::duration<double>(elapsed - soft_start.hold) / std::chrono::duration<double>(soft_start.ramp);
+      desired_kbps = soft_start.start_kbps + (uint32_t) ((soft_start.target_kbps - soft_start.start_kbps) * progress);
+    }
+
+    // Step at most twice a second to keep reconfigures cheap
+    if (desired_kbps == soft_start.current_kbps ||
+        (desired_kbps != soft_start.target_kbps && now - soft_start.last_step < std::chrono::milliseconds(500))) {
+      return;
+    }
+
+    if (!apply_bitrate(desired_kbps)) {
+      // Leave the stream at whatever bitrate it has now rather than retrying every frame
+      soft_start.enabled = false;
+      return;
+    }
+    soft_start.last_step = now;
+    BOOST_LOG(debug) << "NvEnc: soft start bitrate " << desired_kbps << " kbps";
+
+    if (desired_kbps == soft_start.target_kbps && !soft_start.at_target_logged) {
+      soft_start.at_target_logged = true;
+      BOOST_LOG(info) << "NvEnc: soft start reached " << soft_start.target_kbps << " kbps";
+    }
   }
 
   bool nvenc_base::nvenc_failed(NVENCSTATUS status) {

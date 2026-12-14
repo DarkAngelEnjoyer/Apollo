@@ -4,6 +4,9 @@
  */
 #pragma once
 
+// standard includes
+#include <chrono>
+
 // lib includes
 #include <ffnvcodec/nvEncodeAPI.h>
 
@@ -150,6 +153,56 @@ namespace nvenc {
       std::pair<uint64_t, uint64_t> last_rfi_range;
       logging::min_max_avg_periodic_logger<double> frame_size_logger = {debug, "NvEnc: encoded frame sizes in kB", ""};
     } encoder_state;
+
+    /**
+     * @brief Fill rate control bitrate and VBV size for the given bitrate.
+     * @param rc_params Rate control parameters to modify.
+     * @param kbps Bitrate in kilobits per second.
+     */
+    void set_rate_params(NV_ENC_RC_PARAMS &rc_params, uint32_t kbps) const;
+
+    /**
+     * @brief Change the encoder bitrate on the fly, without a keyframe.
+     * @param kbps New bitrate in kilobits per second.
+     * @return `true` on success, `false` on error.
+     */
+    bool apply_bitrate(uint32_t kbps);
+
+    /**
+     * @brief Soft start: move the bitrate along the ramp, or drop it back when the client is struggling.
+     *        Called before every frame.
+     * @param force_idr Whether the frame about to be encoded is a requested keyframe.
+     */
+    void update_soft_start(bool force_idr);
+
+    /**
+     * @brief Soft start: record a reference frame invalidation request from the client.
+     */
+    void note_soft_start_loss();
+
+    // Copies of the parameters the encoder was initialized with, needed for nvEncReconfigureEncoder()
+    NV_ENC_INITIALIZE_PARAMS live_init_params = {};
+    NV_ENC_CONFIG live_enc_config = {};
+
+    struct {
+      bool enabled = false;
+      bool heal = false;
+      uint32_t start_kbps = 0;
+      uint32_t target_kbps = 0;
+      uint32_t current_kbps = 0;
+      uint32_t framerate = 0;
+      bool custom_vbv = false;
+      int vbv_percentage_increase = 0;
+      std::chrono::milliseconds hold {0};
+      std::chrono::milliseconds ramp {0};
+      bool started = false;
+      bool at_target_logged = false;
+      bool heal_pending = false;
+      std::chrono::steady_clock::time_point ramp_origin;
+      std::chrono::steady_clock::time_point last_step;
+      std::chrono::steady_clock::time_point loss_window_start;
+      uint32_t loss_count = 0;
+    } soft_start;
   };
 
 }  // namespace nvenc

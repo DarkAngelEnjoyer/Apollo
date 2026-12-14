@@ -58,6 +58,30 @@ const config = ref(props.config)
       </div>
     </div>
 
+    <!-- Soft start -->
+    <Checkbox class="mb-3"
+              id="nvenc_soft_start"
+              locale-prefix="config"
+              v-model="config.nvenc_soft_start"
+              default="true"
+    ></Checkbox>
+    <div class="mb-3 ms-4" v-if="!['disabled', 'false', 'off', 'no', '0', false, 0].includes(config.nvenc_soft_start)">
+      <label for="nvenc_soft_start_kbps" class="form-label">{{ $t('config.nvenc_soft_start_kbps') }}</label>
+      <input type="number" min="500" max="1000000" class="form-control mb-2" id="nvenc_soft_start_kbps" placeholder="20000"
+             v-model="config.nvenc_soft_start_kbps" />
+      <label for="nvenc_soft_start_hold_ms" class="form-label">{{ $t('config.nvenc_soft_start_hold_ms') }}</label>
+      <input type="number" min="0" max="120000" class="form-control mb-2" id="nvenc_soft_start_hold_ms" placeholder="5000"
+             v-model="config.nvenc_soft_start_hold_ms" />
+      <label for="nvenc_soft_start_ramp_ms" class="form-label">{{ $t('config.nvenc_soft_start_ramp_ms') }}</label>
+      <input type="number" min="0" max="120000" class="form-control mb-3" id="nvenc_soft_start_ramp_ms" placeholder="10000"
+             v-model="config.nvenc_soft_start_ramp_ms" />
+      <Checkbox id="nvenc_soft_start_heal"
+                locale-prefix="config"
+                v-model="config.nvenc_soft_start_heal"
+                default="true"
+      ></Checkbox>
+    </div>
+
     <!-- Miscellaneous options -->
     <div class="mb-3 accordion">
       <div class="accordion-item">

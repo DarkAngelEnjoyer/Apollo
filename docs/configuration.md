@@ -2270,6 +2270,142 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### nvenc_soft_start
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Soft start. Each stream opens at a low bitrate and climbs to the bitrate the client asked for,
+            without a keyframe. Helps clients whose decoders freeze when a stream opens at a very high bitrate,
+            such as some smart TVs.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_soft_start = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_soft_start_kbps
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Bitrate the stream opens at, in kbps. Soft start is skipped when the client asks for this bitrate or less.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            20000
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2">500-1000000</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_soft_start_kbps = 20000
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_soft_start_hold_ms
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How long the stream stays at the opening bitrate, in milliseconds.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            5000
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2">0-120000</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_soft_start_hold_ms = 5000
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_soft_start_ramp_ms
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How long the climb from the opening bitrate to the client's bitrate takes, in milliseconds.
+            0 jumps straight to the client's bitrate after the hold.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            10000
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2">0-120000</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_soft_start_ramp_ms = 10000
+            @endcode</td>
+    </tr>
+</table>
+
+### nvenc_soft_start_heal
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            When the client asks for a keyframe, or asks for lost frames to be replaced three or more times
+            within two seconds, drop back to the opening bitrate and climb again.
+            @note{This option only applies when using NVENC [encoder](#encoder).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            nvenc_soft_start_heal = enabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### nvenc_realtime_hags
 
 <table>

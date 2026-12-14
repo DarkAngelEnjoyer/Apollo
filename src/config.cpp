@@ -1126,6 +1126,11 @@ namespace config {
     bool_f(vars, "nvenc_realtime_hags", video.nv_realtime_hags);
     bool_f(vars, "nvenc_opengl_vulkan_on_dxgi", video.nv_opengl_vulkan_on_dxgi);
     bool_f(vars, "nvenc_latency_over_power", video.nv_sunshine_high_power_mode);
+    bool_f(vars, "nvenc_soft_start", video.nv.soft_start);
+    int_between_f(vars, "nvenc_soft_start_kbps", video.nv.soft_start_kbps, {500, 1000000});
+    int_between_f(vars, "nvenc_soft_start_hold_ms", video.nv.soft_start_hold_ms, {0, 120000});
+    int_between_f(vars, "nvenc_soft_start_ramp_ms", video.nv.soft_start_ramp_ms, {0, 120000});
+    bool_f(vars, "nvenc_soft_start_heal", video.nv.soft_start_heal);
 
 #if !defined(__ANDROID__) && !defined(__APPLE__)
     video.nv_legacy.preset = video.nv.quality_preset + 11;

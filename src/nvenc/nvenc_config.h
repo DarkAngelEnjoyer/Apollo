@@ -51,6 +51,22 @@ namespace nvenc {
 
     // Intra refresh for clients that doesn't request keyframe correctly
     bool intra_refresh = false;
+
+    // Soft start: begin each stream at a low bitrate and raise it to the client's bitrate gradually.
+    // Helps clients (e.g. some smart TV decoders) that freeze when a stream opens at a very high bitrate.
+    bool soft_start = true;
+
+    // Soft start: bitrate the stream opens at, in kbps
+    int soft_start_kbps = 20000;
+
+    // Soft start: how long to stay at the opening bitrate, in milliseconds
+    int soft_start_hold_ms = 5000;
+
+    // Soft start: how long to take to climb from the opening bitrate to the client's bitrate, in milliseconds
+    int soft_start_ramp_ms = 10000;
+
+    // Soft start: when the client asks for a keyframe or reports repeated frame loss, drop back to the opening bitrate and climb again
+    bool soft_start_heal = true;
   };
 
 }  // namespace nvenc

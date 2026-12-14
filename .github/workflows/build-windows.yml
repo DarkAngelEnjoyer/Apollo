@@ -1,0 +1,110 @@
+name: Build Windows installer
+
+# Builds Apollo for Windows with MSYS2 (UCRT64), the same way docs/building.md describes,
+# and publishes the installer as a pre-release so it can be downloaded from any browser.
+
+on:
+  push:
+    branches:
+      - soft-start
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      # Read by cmake/prep/build_version.cmake
+      BRANCH: ${{ github.ref_name }}
+      BUILD_VERSION: 0.4.8.${{ github.run_number }}
+      COMMIT: ${{ github.sha }}
+      CLONE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Node.js (official build, see docs/building.md)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-nlohmann_json
+
+      - name: Show tool versions
+        shell: msys2 {0}
+        run: |
+          gcc --version | head -1
+          cmake --version | head -1
+          node --version
+          npm --version
+
+      - name: Configure
+        shell: msys2 {0}
+        run: |
+          cmake -B build -G Ninja -S . \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_TESTS=OFF
+
+      - name: Build
+        shell: msys2 {0}
+        run: ninja -C build
+
+      - name: Package installer and portable zip
+        shell: msys2 {0}
+        run: |
+          cpack -G NSIS --config ./build/CPackConfig.cmake
+          cpack -G ZIP --config ./build/CPackConfig.cmake
+          mkdir -p artifacts
+          # cpack writes Apollo.exe / Apollo.zip into the current folder
+          mv "$(find . -maxdepth 3 -name 'Apollo*.exe' ! -path './build/*' | head -1)" artifacts/Apollo-softstart-${BUILD_VERSION}-installer.exe
+          mv "$(find . -maxdepth 3 -name 'Apollo*.zip' ! -path './build/*' | head -1)" artifacts/Apollo-softstart-${BUILD_VERSION}-portable.zip
+          ls -la artifacts
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Apollo-softstart-${{ env.BUILD_VERSION }}
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Publish pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="softstart-${BUILD_VERSION}"
+          gh release create "$tag" artifacts/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "Apollo soft start ${BUILD_VERSION}" \
+            --notes "Test build of the soft-start branch (commit ${COMMIT}). Streams open at a low bitrate and climb to the client's bitrate. Settings: Configuration > NVIDIA NVENC Encoder > Soft start."
